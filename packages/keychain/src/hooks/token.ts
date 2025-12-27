@@ -13,10 +13,11 @@ import makeBlockie from "ethereum-blockies-base64";
 import { useAccount } from "./account";
 import { useConnection } from "@/hooks/connection";
 import { constants, getChecksumAddress } from "starknet";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { erc20Metadata } from "@cartridge/presets";
 import { useUsername } from "./username";
 import * as torii from "@dojoengine/torii-wasm";
+import Voyager, { VoyagerBalancesResponse } from "@/helpers/voyager";
 
 const CONTRACT_TYPES: torii.ContractType[] = ["ERC20"];
 
@@ -41,6 +42,91 @@ async function fetchContracts(
 const LIMIT = 1000;
 export const TORII_MAINNET_TOKENS = "c7e-tokens-starknet";
 export const TORII_SEPOLIA_TOKENS = "c7e-tokens-sepolia";
+
+export type UseVoyagerBalancesResponse = {
+  tokens: Token[];
+  status: "success" | "error" | "idle" | "loading";
+};
+
+/**
+ * Hook to fetch token balances from Voyager API
+ * @param accountAddress - The account address to fetch balances for
+ * @param apiKey - The Voyager API key
+ * @returns Token balances from Voyager
+ */
+export function useVoyagerBalances(
+  accountAddress?: string,
+  apiKey?: string | null,
+): UseVoyagerBalancesResponse {
+  const [tokens, setTokens] = useState<Token[]>([]);
+  const [status, setStatus] = useState<
+    "success" | "error" | "idle" | "loading"
+  >("idle");
+
+  const fetchBalances = useCallback(async () => {
+    if (!accountAddress || !apiKey) {
+      setStatus("idle");
+      return;
+    }
+
+    setStatus("loading");
+    try {
+      const response: VoyagerBalancesResponse = await Voyager.fetchBalances(
+        accountAddress,
+        apiKey,
+      );
+
+      const mappedTokens: Token[] = (response.erc20TokenBalances || []).map(
+        (balance) => {
+          // Parse decimals - Voyager returns hex format (e.g., "0x6" -> 6)
+          const decimalsStr = balance.decimals || "0x12";
+          const decimals = decimalsStr.startsWith("0x")
+            ? parseInt(decimalsStr, 16)
+            : parseInt(decimalsStr, 10);
+
+          // Parse amounts with fallback to 0 for invalid values
+          const amount = parseFloat(balance.formattedBalance) || 0;
+          const value = parseFloat(balance.usdBalance) || 0;
+
+          return {
+            balance: {
+              amount,
+              value,
+              change: 0, // Voyager doesn't provide price change data
+            },
+            metadata: {
+              name: balance.name || "Unknown",
+              symbol: balance.symbol || "???",
+              decimals: isNaN(decimals) ? 18 : decimals,
+              address: getChecksumAddress(balance.address),
+              image:
+                balance.iconLogo ||
+                makeBlockie(getChecksumAddress(balance.address)),
+            },
+          };
+        },
+      );
+
+      setTokens(mappedTokens);
+      setStatus("success");
+    } catch (error) {
+      console.error("Failed to fetch Voyager balances:", error);
+      setStatus("error");
+    }
+  }, [accountAddress, apiKey]);
+
+  useEffect(() => {
+    fetchBalances();
+
+    // Set up periodic refresh (every 30 seconds) to match other balance hooks
+    if (accountAddress && apiKey) {
+      const intervalId = setInterval(fetchBalances, 30000);
+      return () => clearInterval(intervalId);
+    }
+  }, [fetchBalances, accountAddress, apiKey]);
+
+  return { tokens, status };
+}
 
 export type Balance = {
   amount: number;
@@ -202,16 +288,32 @@ export type UseTokensResponse = {
 };
 
 export function useTokens(accountAddress?: string): UseTokensResponse {
-  const { tokens: options, controller } = useConnection();
+  const {
+    tokens: options,
+    controller,
+    tokenBalanceProvider,
+    project,
+  } = useConnection();
   const provider = controller?.provider;
   const account = useAccount();
   const address = account?.address || "";
-  const { project } = useConnection();
   const [contracts, setContracts] = useState<string[]>([]);
 
+  // Determine which provider to use
+  const isVoyagerMode = tokenBalanceProvider?.type === "voyager";
+  const isToriiMode = tokenBalanceProvider?.type === "torii";
+  const voyagerApiKey = isVoyagerMode ? tokenBalanceProvider.apiKey : null;
+
+  // Fetch token balances from Voyager API (only if in voyager mode)
+  const { tokens: voyagerTokens, status: voyagerStatus } = useVoyagerBalances(
+    accountAddress ?? address,
+    voyagerApiKey,
+  );
+
+  // Fetch contracts from Torii (only if in torii mode)
   useEffect(() => {
     async function getContracts() {
-      if (!project || !address) return;
+      if (!isToriiMode || !project || !address) return;
       const client = await getToriiClient(project);
       const contracts = await fetchContracts(client);
       setContracts(
@@ -219,7 +321,7 @@ export function useTokens(accountAddress?: string): UseTokensResponse {
       );
     }
     getContracts();
-  }, [project, address]);
+  }, [isToriiMode, project, address]);
 
   // Fetch credits
   const { username } = useUsername({ address });
@@ -244,20 +346,25 @@ export function useTokens(accountAddress?: string): UseTokensResponse {
     };
   }, [creditBalance]);
 
-  // Get token data from torii
-  const { tokens: toriiTokens, status: toriiStatus } =
-    useBalances(accountAddress);
+  // Get token data from torii (only if in torii mode)
+  const { tokens: toriiTokens, status: toriiStatus } = useBalances(
+    isToriiMode ? accountAddress : undefined,
+  );
 
-  // Get token data from rpc (based on url options without those fetched from torii)
+  // Get primary tokens from the selected provider
+  const primaryTokens = isVoyagerMode ? voyagerTokens : toriiTokens;
+  const primaryStatus = isVoyagerMode ? voyagerStatus : toriiStatus;
+
+  // Get token data from rpc for tokens not covered by primary provider
   const contractAddresses = useMemo(() => {
     // Don't filter out tokens during loading to prevent empty arrays
     return [...(contracts || []), ...(options || [])]?.filter(
       (token) =>
-        !toriiTokens.find(
+        !primaryTokens.find(
           (t) => BigInt(t.metadata.address || "0x0") === BigInt(token),
         ),
     );
-  }, [options, toriiTokens, contracts]);
+  }, [options, primaryTokens, contracts]);
 
   const { data: rpcData }: UseERC20BalanceResponse = useERC20Balance({
     address: accountAddress ?? address,
@@ -266,13 +373,13 @@ export function useTokens(accountAddress?: string): UseTokensResponse {
     interval: 30000,
   });
 
-  // Get tokens list from rpc that are not in torii
+  // Get tokens list from rpc that are not in primary provider
   const tokenData = useMemo(
     () =>
       rpcData
         .filter(
           (token) =>
-            !toriiTokens.find(
+            !primaryTokens.find(
               (t) =>
                 BigInt(t.metadata.address || "0x0") ===
                 BigInt(token.meta.address),
@@ -282,7 +389,7 @@ export function useTokens(accountAddress?: string): UseTokensResponse {
           balance: `${Number(token.balance.value) / Math.pow(10, token.meta.decimals)}`,
           address: token.meta.address,
         })),
-    [rpcData, toriiTokens],
+    [rpcData, primaryTokens],
   );
 
   // Get prices for filtered tokens
@@ -293,19 +400,27 @@ export function useTokens(accountAddress?: string): UseTokensResponse {
     { enabled: true },
   );
 
-  // Merge data
+  // Merge data from primary provider and RPC fallback
   const tokens = useMemo(() => {
     const newData: UseBalancesResponse = { tokens: [], status: "success" };
     // Use a map to track tokens by their normalized address
     const tokenMap: Record<string, Token> = {};
 
-    // Process tokens from rpcData
+    // Process tokens from primary provider first (Voyager or Torii)
+    primaryTokens.forEach((token) => {
+      const normalizedAddress = BigInt(
+        token.metadata.address || "0x0",
+      ).toString();
+      tokenMap[normalizedAddress] = token;
+    });
+
+    // Process tokens from rpcData (fallback for tokens not in primary provider)
     rpcData.forEach((token: ERC20Balance) => {
       const contractAddress = token.meta.address;
       // Normalize the address by converting to BigInt and back to string
       const normalizedAddress = BigInt(contractAddress).toString();
 
-      // Skip if we already have this token
+      // Skip if we already have this token from primary provider
       if (tokenMap[normalizedAddress]) return;
 
       const value = countervalues.find(
@@ -334,39 +449,28 @@ export function useTokens(accountAddress?: string): UseTokensResponse {
       };
     });
 
-    // Process tokens from toriiData
-    toriiTokens.forEach((token) => {
-      const normalizedAddress = BigInt(
-        token.metadata.address || "0x0",
-      ).toString();
-      // Only add if we don't already have this token
-      if (!tokenMap[normalizedAddress]) {
-        tokenMap[normalizedAddress] = token;
-      }
-    });
-
     // Convert the map back to an array
     newData.tokens = Object.values(tokenMap);
     return newData;
-  }, [rpcData, toriiTokens, countervalues]);
+  }, [rpcData, primaryTokens, countervalues]);
 
   // Determine combined status based on actual data availability
   const combinedStatus = useMemo(() => {
-    // If torii is still loading on initial mount, show loading
+    // If primary provider is still loading on initial mount, show loading
     if (
-      toriiStatus === "loading" &&
-      toriiTokens.length === 0 &&
+      primaryStatus === "loading" &&
+      primaryTokens.length === 0 &&
       rpcData.length === 0
     ) {
       return "loading";
     }
-    // If torii had an error, return error
-    if (toriiStatus === "error") {
+    // If primary provider had an error, return error
+    if (primaryStatus === "error") {
       return "error";
     }
     // Otherwise we have successfully loaded (even if empty)
     return "success";
-  }, [toriiStatus, toriiTokens.length, rpcData.length]);
+  }, [primaryStatus, primaryTokens.length, rpcData.length]);
 
   return { tokens: tokens.tokens, credits, contracts, status: combinedStatus };
 }

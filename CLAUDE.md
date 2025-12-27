@@ -6,32 +6,39 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Core Development
 
--   `pnpm dev` - Starts all development servers in parallel:
-    -   localhost:3002 (Next.js example)
-    -   localhost:5174 (Svelte example) 
-    -   localhost:3001 (Keychain)
-    -   localhost:3003 (Profile)
--   `pnpm build` - Builds all packages and dependencies
--   `pnpm storybook` - Launches Storybook for component development
+- `pnpm dev` - Starts all development servers in parallel:
+  - localhost:3002 (Next.js example)
+  - localhost:5174 (Svelte example)
+  - localhost:3001 (Keychain)
+  - localhost:3003 (Profile)
+- `pnpm build` - Builds all packages and dependencies
+- `pnpm storybook` - Launches Storybook at localhost:6001
 
 ### Testing
 
--   `pnpm test` - Runs keychain test suite
--   `pnpm test:ci` - Runs tests in CI mode
--   `pnpm test:storybook` - Runs Storybook visual regression tests
--   `pnpm e2e` - Runs end-to-end tests with Playwright
--   `pnpm e2e:ui` - Runs E2E tests with UI
+- `pnpm test` - Runs keychain test suite (vitest)
+- `pnpm test:ci` - Runs tests in CI mode
+- `pnpm test:storybook` - Runs Storybook visual regression tests
+- `pnpm test:storybook:update` - Updates Storybook snapshots
+- `pnpm e2e` - Runs end-to-end tests with Playwright
+- `pnpm e2e:ui` - Runs E2E tests with interactive UI
 
 ### Code Quality
 
--   `pnpm lint` - Runs linting and format checking
--   `pnpm format` - Runs formatting and lint fixes
+- `pnpm lint` - Runs linting and format fixes
+- `pnpm lint:check` - Checks linting and formatting without fixing
+- `pnpm format` - Runs formatting and lint fixes
 
-### Package Management
+### Package-Specific Commands
 
--   `pnpm i` - Install dependencies
--   `pnpm clean` - Clean all build artifacts and prune store
--   `corepack enable pnpm` - Enable pnpm via corepack
+- `pnpm keychain <cmd>` - Run command in @cartridge/keychain
+- `pnpm controller <cmd>` - Run command in @cartridge/controller
+- `pnpm connector <cmd>` - Run command in @cartridge/connector
+- `pnpm --filter <package-name> <cmd>` - Run command in specific package
+
+### GraphQL
+
+- `pnpm graphql:gen` - Regenerate GraphQL types (run after modifying queries in `packages/keychain/src/utils/api/`)
 
 ## Architecture Overview
 
@@ -41,104 +48,73 @@ This is a **monorepo** using **pnpm workspaces** and **Turbo** for build orchest
 
 ### Core Packages (`/packages/`)
 
-**Primary Applications:**
+- **`controller/`** - Main SDK (`@cartridge/controller`). Implements StarkNet account interfaces and communicates with the keychain iframe via penpal for secure operations. Exports both browser and Node.js builds.
 
--   **`controller/`** - Main SDK implementing StarkNet account interfaces. Implements account abstractions and communicates with embedded keychain iframe for secure operations.
--   **`keychain/`** - Sandboxed React app (<https://x.cartridge.gg/>) responsible for sensitive operations like transaction signing, user authentication, and key management.
--   **`profile/`** - React app (<https://profile.cartridge.gg/>) for displaying account state, balances, activities, and achievements.
--   **`connector/`** - Lightweight connector interface for easy integration with StarkNet React applications.
+- **`keychain/`** - Sandboxed React app (`@cartridge/keychain`) hosted at https://x.cartridge.gg/. Handles sensitive operations: transaction signing, user authentication (WebAuthn/Passkeys), key management. Also contains the Profile UI for displaying account state, balances, activities, and achievements.
 
-**Supporting Packages:**
+- **`connector/`** - Lightweight connector (`@cartridge/connector`) for integration with `@starknet-react/core`. Wraps the controller SDK.
 
--   **`eslint/`** - Shared ESLint configuration
--   **`tsconfig/`** - Shared TypeScript configuration
--   **`torii-config/`** - Token metadata configuration
+- **`eslint/`**, **`tsconfig/`** - Shared configurations
+
+### Security Architecture: Controller ↔ Keychain Communication
+
+The project uses an **iframe-based security model** with **penpal** for cross-origin communication:
+
+1. **Controller SDK** (runs in game/app context) creates a sandboxed iframe pointing to keychain
+2. **Keychain iframe** (runs at x.cartridge.gg) holds sensitive data and signing keys
+3. Communication happens via `postMessage` with penpal's RPC abstraction
+4. Key files:
+   - `packages/controller/src/iframe/base.ts` - IFrame class with penpal connection
+   - `packages/controller/src/controller.ts` - ControllerProvider orchestrates iframe communication
+   - `packages/keychain/src/components/app.tsx` - Keychain app entry point
+
+### Multi-Wallet Support (`/packages/controller/src/wallets/`)
+
+Supports bridging from external wallets:
+- `ethereum-base.ts` - Base class for EVM wallet bridging
+- `metamask/`, `phantom/`, `phantom-evm/`, `rabby/`, `argent/`, `braavos/` - Wallet-specific implementations
+- `bridge.ts` - Wallet bridging logic
+
+### Session Management (`/packages/controller/src/session/`)
+
+Gaming-optimized session tokens for reduced signing friction:
+- `provider.ts` - Session-based provider implementation
+- `account.ts` - Session account abstraction
+- `backend.ts` - Backend session validation
 
 ### Integration Examples (`/examples/`)
 
--   **`next/`** - Next.js integration example with full transaction signing
--   **`svelte/`** - Svelte integration example
--   **`node/`** - Node.js server-side usage example
+- **`next/`** - Next.js integration with full transaction signing
+- **`svelte/`** - Svelte integration
+- **`node/`** - Node.js server-side usage
 
-### Technology Stack
+## Development Workflow
 
--   **Frontend**: React, TypeScript, Next.js, Svelte, TailwindCSS, Vite
--   **Blockchain**: StarkNet, starknet.js
--   **Testing**: Jest, Playwright, Storybook
--   **Build**: Turbo, pnpm workspaces
--   **Authentication**: WebAuthn/Passkeys, Session Tokens
+### Local Account Import
 
-### Security Architecture
+For local development, port your account from production:
+1. Login at https://x.cartridge.gg/login
+2. In console: `window.cartridge.exportAccount()` and copy result
+3. Visit http://localhost:3001/
+4. In console: `window.cartridge.importAccount("EXPORTED ACCOUNT")`
 
-The project uses an **iframe-based security model** where:
+### Working with Components
 
--   Sensitive operations (key management, signing) occur in the sandboxed keychain iframe
--   Controller SDK communicates with keychain via secure postMessage
--   Session tokens enable seamless gaming UX while maintaining security
--   WebAuthn/Passkeys provide passwordless authentication
+Keychain UI components are in `packages/keychain/src/components/`. After modifying:
+1. Run `pnpm storybook` to verify visually
+2. Run `pnpm test:storybook` to check visual regression
+3. Run `pnpm test:storybook:update` if intentional visual changes
 
-### Development Workflow
+### Build Dependencies
 
-1.  **Monorepo Dependencies**: `pnpm dev` automatically handles workspace dependencies
-2.  **Visual Testing**: Storybook provides component isolation and visual regression testing
-3.  **Account Import**: For local development, export accounts from production keychain using `window.cartridge.exportAccount()` and import with `window.cartridge.importAccount()`
+Turbo handles build ordering via `build:deps`. When adding new workspace dependencies, ensure `turbo.json` tasks have correct `dependsOn` configuration.
 
-### Key Integration Points
+## Key Files Reference
 
--   **Multi-wallet Support**: Integrates with MetaMask, Solana wallets, etc.
--   **Session Management**: Gaming-optimized session tokens for reduced signing friction
--   **GraphQL Data Layer**: Account information and state management
--   **Stripe Integration**: Fiat payment processing
--   **Cross-platform**: Web, mobile WebView support
-
-### File Architecture Notes
-
--   **Storybook snapshots** in `__image_snapshots__/` for visual regression testing
--   **Example apps** demonstrate various integration patterns
-
-## Claude Code Workflow Guidelines
-
-### Code Quality Requirements
-
--   **Always run linting/formatting** before committing: `pnpm lint` and `pnpm format`
--   **TypeScript compliance** - All TypeScript errors must be resolved
--   **Test coverage** - Run relevant tests after making changes: `pnpm test` for unit tests, `pnpm test:storybook` for visual regression
-
-### Common Development Tasks
-
-**Working with Components:**
-
--   After modifying components, run `pnpm storybook` to verify visually
--   Update Storybook snapshots with `pnpm test:storybook:update` if needed
-
-**Adding New Features:**
-
--   Check existing patterns in `packages/controller/src/` for SDK features
--   For UI changes, update both keychain (`packages/keychain/`) and profile (`packages/profile/`) as needed
--   Test integration with examples in `examples/next/` or `examples/svelte/`
-
-**Debugging Integration Issues:**
-
--   Use browser dev tools with local keychain at <http://localhost:3001>
--   Account import/export via `window.cartridge.exportAccount()` and `window.cartridge.importAccount()`
--   Check iframe communication between controller and keychain
-
-**Monorepo Navigation:**
-
--   Use `pnpm --filter <package-name>` to run commands in specific packages
--   Common filters: `@cartridge/controller`, `@cartridge/keychain`, `@cartridge/profile`, `@cartridge/connector`
--   Dependencies are automatically linked via workspace protocol
-
-### Testing Strategy
-
--   **Unit tests** in individual packages (Jest)
--   **Visual regression** via Storybook snapshots
--   **E2E testing** with Playwright for full user flows
--   **Integration testing** via example applications
-
-### Key Files to Check When Making Changes
-
--   `packages/controller/src/index.ts` - Main SDK exports
--   `packages/keychain/src/components/` - UI components for wallet operations  
--   `turbo.json` - Build dependencies and caching
--   `pnpm-workspace.yaml` - Package workspace configuration
+- `packages/controller/src/index.ts` - Main SDK exports
+- `packages/controller/src/controller.ts` - ControllerProvider class
+- `packages/controller/src/types.ts` - Core type definitions
+- `packages/keychain/src/components/` - UI components
+- `packages/keychain/src/utils/api/` - GraphQL queries and API utilities
+- `turbo.json` - Build task dependencies and caching
+- `pnpm-workspace.yaml` - Workspace package definitions and dependency catalog

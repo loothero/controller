@@ -1,4 +1,4 @@
-import { ParentMethods } from "@/hooks/connection";
+import { ParentMethods, TokenBalanceProviderConfig } from "@/hooks/connection";
 import { ParsedSessionPolicies } from "@/hooks/session";
 import Controller from "@/utils/controller";
 import {
@@ -22,6 +22,7 @@ export type ConnectionContextValue = {
   project: string | null;
   namespace: string | null;
   tokens?: string[];
+  tokenBalanceProvider?: TokenBalanceProviderConfig;
   policies?: ParsedSessionPolicies;
   theme: VerifiableControllerTheme;
   isConfigLoading: boolean;

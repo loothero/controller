@@ -71,6 +71,15 @@ const TOKEN_ADDRESSES: Record<Token, string> = {
   usdt: USDT_CONTRACT_ADDRESS,
 };
 
+/**
+ * Token balance provider configuration.
+ * Specifies which data source to use for fetching token balances.
+ */
+export type TokenBalanceProviderConfig =
+  | { type: "torii"; project: string }
+  | { type: "voyager"; apiKey: string }
+  | null;
+
 export type ParentMethods = AsyncMethodReturns<{
   close: () => Promise<void>;
   reload: () => Promise<void>;
@@ -230,6 +239,7 @@ export function useConnectionValue() {
     tokens: string[];
     ref: string | null;
     refGroup: string | null;
+    tokenBalanceProvider: TokenBalanceProviderConfig | null;
   }>();
 
   const urlParams = useMemo(() => {
@@ -245,6 +255,7 @@ export function useConnectionValue() {
     const namespace = urlParams.get("ns");
     const ref = urlParams.get("ref");
     const refGroup = urlParams.get("ref_group");
+    const tokenBalanceProviderParam = urlParams.get("token_balance_provider");
     const erc20Param = urlParams.get("erc20");
     const tokens = erc20Param
       ? decodeURIComponent(erc20Param)
@@ -258,6 +269,21 @@ export function useConnectionValue() {
           USDT_CONTRACT_ADDRESS,
           LORDS_CONTRACT_ADDRESS,
         ];
+
+    // Parse tokenBalanceProvider from URL param or construct from legacy `ps` param
+    let tokenBalanceProvider: TokenBalanceProviderConfig | null = null;
+    if (tokenBalanceProviderParam) {
+      try {
+        tokenBalanceProvider = JSON.parse(
+          decodeURIComponent(tokenBalanceProviderParam),
+        ) as TokenBalanceProviderConfig;
+      } catch (e) {
+        console.error("Failed to parse tokenBalanceProvider:", e);
+      }
+    } else if (project) {
+      // Legacy support: if only `ps` (project/slot) is provided, default to torii
+      tokenBalanceProvider = { type: "torii", project };
+    }
 
     if (rpcUrl) {
       setRpcUrl(decodeURIComponent(rpcUrl));
@@ -274,6 +300,10 @@ export function useConnectionValue() {
       tokens: erc20Param ? tokens : urlParamsRef.current?.tokens || tokens,
       ref: ref || urlParamsRef.current?.ref || null,
       refGroup: refGroup || urlParamsRef.current?.refGroup || null,
+      tokenBalanceProvider:
+        tokenBalanceProvider ||
+        urlParamsRef.current?.tokenBalanceProvider ||
+        null,
     };
 
     // Store the new params for future reference
@@ -763,6 +793,7 @@ export function useConnectionValue() {
     project: urlParams.project,
     namespace: urlParams.namespace,
     tokens: urlParams.tokens,
+    tokenBalanceProvider: urlParams.tokenBalanceProvider,
     isConfigLoading,
     isMainnet,
     verified,

@@ -33,6 +33,7 @@ export class KeychainIFrame extends IFrame<Keychain> {
     username,
     onSessionCreated,
     encryptedBlob,
+    tokenBalanceProvider,
     ...iframeOptions
   }: KeychainIframeOptions) {
     const _url = new URL(url ?? KEYCHAIN_URL);
@@ -42,7 +43,21 @@ export class KeychainIFrame extends IFrame<Keychain> {
       _url.searchParams.set("v", encodeURIComponent(version));
     }
 
-    if (slot) {
+    // Handle tokenBalanceProvider - this takes precedence over deprecated `slot`
+    if (tokenBalanceProvider) {
+      _url.searchParams.set(
+        "token_balance_provider",
+        encodeURIComponent(JSON.stringify(tokenBalanceProvider)),
+      );
+      // Also set `ps` for torii provider for backwards compatibility with other features
+      if (tokenBalanceProvider.type === "torii") {
+        _url.searchParams.set(
+          "ps",
+          encodeURIComponent(tokenBalanceProvider.project),
+        );
+      }
+    } else if (slot) {
+      // Deprecated: support legacy `slot` option
       _url.searchParams.set("ps", encodeURIComponent(slot));
     }
 

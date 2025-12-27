@@ -223,6 +223,24 @@ export type ProviderOptions = {
   chains?: Chain[];
 };
 
+/**
+ * Token balance provider configuration.
+ * Explicitly specifies which data source to use for fetching token balances.
+ */
+export type TokenBalanceProvider =
+  | {
+      /** Use Torii indexer for token balances */
+      type: "torii";
+      /** The project/slot name for the Torii instance */
+      project: string;
+    }
+  | {
+      /** Use Voyager API for token balances */
+      type: "voyager";
+      /** Voyager API key (get from https://voyager.online) */
+      apiKey: string;
+    };
+
 export type KeychainOptions = IFrameOptions & {
   policies?: SessionPolicies;
   /** The URL of keychain */
@@ -239,7 +257,10 @@ export type KeychainOptions = IFrameOptions & {
   signupOptions?: AuthOptions;
   /** When true, manually provided policies will override preset policies. Default is false. */
   shouldOverridePresetPolicies?: boolean;
-  /** The project name of Slot instance. */
+  /**
+   * @deprecated Use `tokenBalanceProvider: { type: "torii", project: "..." }` instead
+   * The project name of Slot instance.
+   */
   slot?: string;
   /** The namespace to use to fetch trophies data from indexer. Will be mandatory once profile page is in production */
   namespace?: string;
@@ -247,6 +268,19 @@ export type KeychainOptions = IFrameOptions & {
   tokens?: Tokens;
   /** When true, defer iframe mounting until connect() is called. Reduces initial load and resource fetching. */
   lazyload?: boolean;
+  /**
+   * Token balance provider configuration.
+   * Specifies which data source to use for fetching token balances.
+   *
+   * @example
+   * // Use Torii indexer
+   * tokenBalanceProvider: { type: "torii", project: "my-game" }
+   *
+   * @example
+   * // Use Voyager API
+   * tokenBalanceProvider: { type: "voyager", apiKey: "your-api-key" }
+   */
+  tokenBalanceProvider?: TokenBalanceProvider;
 };
 
 export type ProfileContextTypeVariant =
